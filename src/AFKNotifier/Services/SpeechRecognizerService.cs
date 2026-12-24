@@ -156,6 +156,7 @@ public sealed class SpeechRecognizerService : IDisposable
 
             var worker = _worker;
             _worker = null;
+            _ready?.TrySetCanceled();
 
             _audioQueue.Writer.TryComplete();
 

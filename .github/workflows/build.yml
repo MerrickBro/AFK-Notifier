@@ -52,11 +52,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path publish/app/Fonts -Force | Out-Null
-          $fontPath = "publish/app/Fonts/3270-Regular.ttf"
-          Invoke-WebRequest -Uri "https://merrickbro.org/fonts/3720/3270-Regular.ttf" -OutFile $fontPath -UseBasicParsing
-          if (-not (Test-Path $fontPath) -or (Get-Item $fontPath).Length -lt 10000) {
-            throw "3270-Regular.ttf was not downloaded correctly."
-          }
+          Copy-Item fonts/* publish/app/Fonts -Force
 
       - name: Package
         shell: pwsh

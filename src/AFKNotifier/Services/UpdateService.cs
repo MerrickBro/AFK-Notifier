@@ -6,17 +6,19 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace AFKNotifier.Services;
 
-public sealed record UpdateInfo(Version Version, string TagName, string AssetName, string DownloadUrl);
+public sealed record UpdateInfo(Version Version, string TagName, string AssetName, string DownloadUrl, string Sha256);
 
 public sealed class UpdateService
 {
     private const string LatestReleaseUrl = "https://api.github.com/repos/MerrickBro/AFK-Notifier/releases/latest";
+    private const string DigestPrefix = "sha256:";
 
     private readonly HttpClient _httpClient;
     private string? _stagedDirectory;
@@ -81,9 +83,15 @@ public sealed class UpdateService
             }
 
             var downloadUrl = asset.GetProperty("browser_download_url").GetString();
+            var digest = asset.TryGetProperty("digest", out var digestElement) ? digestElement.GetString() : null;
+            if (digest is null || !digest.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Release {tagName} has no SHA-256 digest for {assetName}.");
+            }
+
             if (!string.IsNullOrWhiteSpace(downloadUrl))
             {
-                return new UpdateInfo(latestVersion, tagName, assetName, downloadUrl);
+                return new UpdateInfo(latestVersion, tagName, assetName, downloadUrl, digest[DigestPrefix.Length..]);
             }
         }
 
@@ -114,6 +122,15 @@ public sealed class UpdateService
         if (new FileInfo(archivePath).Length < 1024)
         {
             throw new InvalidDataException("The downloaded update archive is unexpectedly small.");
+        }
+
+        await using (var archive = File.OpenRead(archivePath))
+        {
+            var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(archive, cancellationToken));
+            if (!actualHash.Equals(update.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("The downloaded update archive does not match its published SHA-256 digest.");
+            }
         }
 
         ZipFile.ExtractToDirectory(archivePath, extractPath, true);
