@@ -7,8 +7,15 @@ public static class TriggerGrammar
 {
     private static readonly JsonSerializerOptions PlainText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private static readonly string[] Lookalikes =
-        ["yes", "no", "hey", "here", "okay", "what", "the", "and", "a", "i", "so", "right", "back", "go"];
+    private static readonly string[] CommonWords =
+    [
+        "yes", "no", "hey", "hi", "here", "hear", "there", "where", "we", "he", "she", "they", "you", "me",
+        "it", "is", "are", "was", "were", "be", "the", "a", "an", "and", "or", "but", "so", "i", "i'm",
+        "that", "this", "what", "who", "why", "how", "when", "go", "going", "again", "get", "got", "back",
+        "right", "okay", "well", "now", "then", "all", "out", "up", "on", "in", "of", "for", "to", "at",
+        "my", "your", "do", "don't", "not", "know", "think", "like", "just", "one", "can", "could", "would",
+        "will", "good", "day", "time"
+    ];
 
     public static (string? Phrase, string? UnknownWord) Resolve(string triggerPhrase, Func<string, bool> isKnown)
     {
@@ -38,6 +45,6 @@ public static class TriggerGrammar
     public static string Build(string phrase)
     {
         var used = phrase.Split(' ');
-        return JsonSerializer.Serialize(new[] { phrase }.Concat(Lookalikes.Except(used)).Append("[unk]"), PlainText);
+        return JsonSerializer.Serialize(new[] { phrase }.Concat(CommonWords.Except(used)).Append("[unk]"), PlainText);
     }
 }
