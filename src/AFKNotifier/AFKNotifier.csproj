@@ -9,6 +9,7 @@
     <AssemblyName>AFKNotifier</AssemblyName>
     <RootNamespace>AFKNotifier</RootNamespace>
     <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
