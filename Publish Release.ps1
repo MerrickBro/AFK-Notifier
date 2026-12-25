@@ -8,7 +8,7 @@ $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appProject = Join-Path $repoRoot 'src\AFKNotifier\AFKNotifier.csproj'
 $updaterProject = Join-Path $repoRoot 'src\AFKNotifier.Updater\AFKNotifier.Updater.csproj'
 $workerProject = Join-Path $repoRoot 'src\AFKNotifier.RecognizerWorker\AFKNotifier.RecognizerWorker.csproj'
-$fontUrl = 'https://merrickbro.org/fonts/3720/3270-Regular.ttf'
+$fontSourceDirectory = Join-Path $repoRoot 'fonts'
 $workRoot = Join-Path $env:TEMP ('AFKNotifierRelease_' + [guid]::NewGuid().ToString('N'))
 
 function Require-Command($name) {
@@ -100,11 +100,7 @@ try {
         $fontDirectory = Join-Path $appOutput 'Fonts'
         $fontPath = Join-Path $fontDirectory '3270-Regular.ttf'
         New-Item -ItemType Directory -Path $fontDirectory -Force | Out-Null
-        Invoke-WebRequest -Uri $fontUrl -OutFile $fontPath -UseBasicParsing
-
-        if (-not (Test-Path $fontPath) -or (Get-Item $fontPath).Length -lt 10000) {
-            throw "The IBM 3270 font download failed for $runtime."
-        }
+        Copy-Item (Join-Path $fontSourceDirectory '*') $fontDirectory -Force
 
         foreach ($requiredPath in @(
             (Join-Path $appOutput 'AFKNotifier.exe'),

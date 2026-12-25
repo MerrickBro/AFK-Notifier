@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
     private SpeechRecognizerService? _speechRecognizer;
     private CancellationTokenSource? _alertCancellation;
     private Task? _alertTask;
+    private Process? _monitoredProcess;
     private AppSettings _settings = new();
     private TextBlock? _detectionTextBlock;
     private TextBlock? _detectionMetaTextBlock;
@@ -267,11 +269,15 @@ public partial class MainWindow : Window
             ConfirmationBeepVolumePercent = confirmationVolumePercent,
             ConfirmationBeepPitchHz = confirmationPitchHz
         };
-        _settingsService.Save(_settings);
+
+        SpeechRecognizerService? recognizer = null;
 
         try
         {
-            _speechRecognizer = new SpeechRecognizerService(triggerPhrase);
+            _settingsService.Save(_settings);
+
+            recognizer = new SpeechRecognizerService(triggerPhrase);
+            _speechRecognizer = recognizer;
             _speechRecognizer.TriggerDetected += OnTriggerDetected;
             _speechRecognizer.SpeechObserved += OnSpeechObserved;
             _speechRecognizer.InputLevelUpdated += OnInputLevelUpdated;
@@ -287,11 +293,19 @@ public partial class MainWindow : Window
                 StatusTextBlock.Text = "STARTING LOCAL STREAMING RECOGNITION...";
             }
 
-            await _speechRecognizer.StartAsync();
+            await recognizer.StartAsync();
+            ThrowIfStopped(recognizer);
 
             StatusTextBlock.Text = $"CONNECTING TO {application.ProcessName.ToUpperInvariant()} AUDIO...";
             _captureService.AudioDataAvailable += OnAudioDataAvailable;
             await _captureService.StartAsync(application.ProcessId);
+            if (_speechRecognizer != recognizer)
+            {
+                await _captureService.StopAsync();
+                ThrowIfStopped(recognizer);
+            }
+
+            WatchProcess(application);
 
             _alertCancellation = new CancellationTokenSource();
             _alertTask = _notifierService.RunAlertAsync(
@@ -299,22 +313,78 @@ public partial class MainWindow : Window
                 TimeSpan.FromSeconds(intervalSeconds),
                 idlePitchHz,
                 idleVolumePercent / 100.0,
+                error => OnAlertOutputChanged(error, application, triggerPhrase),
                 _alertCancellation.Token);
 
             SetDetection(
                 "LISTENING...",
                 $"VOSK STREAMING // TRIGGER \"{triggerPhrase.ToUpperInvariant()}\" // LIVE PARTIAL RESULTS");
-            StatusTextBlock.Text = $"MONITORING {application.ProcessName.ToUpperInvariant()} // WAITING FOR \"{triggerPhrase.ToUpperInvariant()}\".";
+            StatusTextBlock.Text = MonitoringStatus(application, triggerPhrase);
         }
-        catch (OperationCanceledException) when (_isStopping || _speechRecognizer is null)
+        catch (OperationCanceledException) when (_speechRecognizer != recognizer)
+        {
+        }
+        catch (Exception) when (recognizer is not null && _speechRecognizer != recognizer)
         {
         }
         catch (Exception exception)
         {
-            var error = $"COULD NOT START ({exception.GetType().Name.ToUpperInvariant()}): {exception.Message}";
+            var error = $"COULD NOT START: {exception.Message}";
             SetDetection("TRANSCRIPTION UNAVAILABLE", exception.Message.ToUpperInvariant());
             await StopMonitoringAsync(false, error);
         }
+    }
+
+    private void ThrowIfStopped(SpeechRecognizerService recognizer)
+    {
+        if (_speechRecognizer != recognizer)
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
+    private static string MonitoringStatus(AudioProcessOption application, string triggerPhrase)
+    {
+        return $"MONITORING {application.ProcessName.ToUpperInvariant()} // WAITING FOR \"{triggerPhrase.ToUpperInvariant()}\".";
+    }
+
+    private void WatchProcess(AudioProcessOption application)
+    {
+        try
+        {
+            var process = Process.GetProcessById(application.ProcessId);
+            _monitoredProcess = process;
+            process.Exited += (_, _) => Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (_monitoredProcess == process)
+                {
+                    await StopMonitoringAsync(false, $"{application.ProcessName.ToUpperInvariant()} CLOSED // MONITOR STOPPED.");
+                }
+            }));
+            process.EnableRaisingEvents = true;
+        }
+        catch (ArgumentException)
+        {
+            throw new InvalidOperationException($"{application.ProcessName} is no longer running. Press REFRESH and pick it again.");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+    }
+
+    private void OnAlertOutputChanged(Exception? error, AudioProcessOption application, string triggerPhrase)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_alertTask is null)
+            {
+                return;
+            }
+
+            StatusTextBlock.Text = error is null
+                ? MonitoringStatus(application, triggerPhrase)
+                : $"NO BEEP // ALERT OUTPUT FAILED, STILL TRYING: {error.Message}";
+        }));
     }
 
     private async void StopButton_Click(object sender, RoutedEventArgs e)
@@ -355,7 +425,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (!observation.IsSpeech || string.IsNullOrWhiteSpace(observation.Text))
+            if (_speechRecognizer is null || string.IsNullOrWhiteSpace(observation.Text))
             {
                 return;
             }
@@ -364,11 +434,7 @@ public partial class MainWindow : Window
 
             if (observation.MatchesTrigger)
             {
-                SetDetection(
-                    $"TRIGGER HEARD: \"{text}\"",
-                    observation.TriggerVerified
-                        ? "VOSK STREAMING // VERIFIED"
-                        : "VOSK STREAMING // VERIFYING LIVE PARTIAL RESULT");
+                SetDetection($"TRIGGER HEARD: \"{text}\"", "VOSK STREAMING // VERIFYING");
                 return;
             }
 
@@ -386,6 +452,11 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (_speechRecognizer is null)
+            {
+                return;
+            }
+
             SetDetection("RECOGNIZER WORKER STOPPED", message.ToUpperInvariant());
             StatusTextBlock.Text = "SPEECH RECOGNIZER FAILED // AFK NOTIFIER REMAINS RUNNING // STOP AND START TO RETRY.";
         }));
@@ -395,6 +466,11 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(async () =>
         {
+            if (_speechRecognizer is null)
+            {
+                return;
+            }
+
             SetDetection(
                 $"TRIGGER CONFIRMED: \"{recognizedText.ToUpperInvariant()}\"",
                 confidence > 0
@@ -454,6 +530,8 @@ public partial class MainWindow : Window
         _alertCancellation = null;
         _alertTask = null;
         _speechRecognizer = null;
+        _monitoredProcess?.Dispose();
+        _monitoredProcess = null;
 
         _captureService.AudioDataAvailable -= OnAudioDataAvailable;
 

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using AFKNotifier.Speech;
 using Vosk;
 
 namespace AFKNotifier.RecognizerWorker;
@@ -17,72 +18,33 @@ internal static class Program
 
     private static readonly string ModelPath = Path.Combine(ModelsRoot, ModelName);
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
         try
         {
+            var trigger = args.Length > 0 ? args[0].Trim() : string.Empty;
+            if (trigger.Length == 0)
+            {
+                throw new ArgumentException("No trigger phrase was given.");
+            }
+
             global::Vosk.Vosk.SetLogLevel(-1);
             var modelPath = await EnsureModelAsync();
 
             using var model = new Model(modelPath);
+            var (phrase, unknownWord) = TriggerGrammar.Resolve(trigger, word => model.FindWord(word) >= 0);
+            if (phrase is null)
+            {
+                throw new ArgumentException($"The speech model does not know \"{unknownWord}\". Pick another trigger phrase.");
+            }
+
             using var recognizer = new VoskRecognizer(model, SampleRate);
-            recognizer.SetMaxAlternatives(0);
             recognizer.SetWords(true);
+            using var spotter = new VoskRecognizer(model, SampleRate, TriggerGrammar.Build(phrase));
+            spotter.SetWords(true);
 
             WriteMessage(new { type = "ready" });
-
-            await using var input = Console.OpenStandardInput();
-            var buffer = new byte[1600];
-
-            while (true)
-            {
-                var bytesRead = await input.ReadAsync(buffer.AsMemory());
-                if (bytesRead <= 0)
-                {
-                    break;
-                }
-
-                if (recognizer.AcceptWaveform(buffer, bytesRead))
-                {
-                    var result = ParseResult(recognizer.Result(), true);
-                    if (!string.IsNullOrWhiteSpace(result.Text))
-                    {
-                        WriteMessage(new
-                        {
-                            type = "final",
-                            text = result.Text,
-                            confidence = result.Confidence
-                        });
-                    }
-
-                    continue;
-                }
-
-                var partial = ParseResult(recognizer.PartialResult(), false);
-                if (string.IsNullOrWhiteSpace(partial.Text))
-                {
-                    continue;
-                }
-
-                WriteMessage(new
-                {
-                    type = "partial",
-                    text = partial.Text,
-                    confidence = 0f
-                });
-            }
-
-            var finalResult = ParseResult(recognizer.FinalResult(), true);
-            if (!string.IsNullOrWhiteSpace(finalResult.Text))
-            {
-                WriteMessage(new
-                {
-                    type = "final",
-                    text = finalResult.Text,
-                    confidence = finalResult.Confidence
-                });
-            }
-
+            await ListenAsync(recognizer, spotter, trigger);
             return 0;
         }
         catch (Exception exception)
@@ -96,40 +58,95 @@ internal static class Program
         }
     }
 
-    private static RecognitionResult ParseResult(string json, bool isFinal)
+    private static async Task ListenAsync(VoskRecognizer recognizer, VoskRecognizer spotter, string trigger)
     {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return new RecognitionResult(string.Empty, 0);
-        }
+        var tracker = new TriggerTracker(trigger);
+        var lastPartial = string.Empty;
+        var buffer = new byte[SampleRate * sizeof(short) / 20];
+        await using var input = Console.OpenStandardInput();
 
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        var propertyName = isFinal ? "text" : "partial";
-
-        if (!root.TryGetProperty(propertyName, out var textElement))
+        while (true)
         {
-            return new RecognitionResult(string.Empty, 0);
-        }
-
-        var text = textElement.GetString()?.Trim() ?? string.Empty;
-        if (!isFinal || !root.TryGetProperty("result", out var resultElement) || resultElement.ValueKind != JsonValueKind.Array)
-        {
-            return new RecognitionResult(text, 0);
-        }
-
-        var confidenceValues = new List<float>();
-        foreach (var word in resultElement.EnumerateArray())
-        {
-            if (word.TryGetProperty("conf", out var confidenceElement) && confidenceElement.TryGetSingle(out var confidence))
+            var length = await input.ReadAtLeastAsync(buffer, buffer.Length, false);
+            length -= length % sizeof(short);
+            if (length == 0)
             {
-                confidenceValues.Add(confidence);
+                break;
+            }
+
+            if (spotter.AcceptWaveform(buffer, length))
+            {
+                ReportSpotted(tracker, spotter.Result(), trigger);
+            }
+
+            if (recognizer.AcceptWaveform(buffer, length))
+            {
+                lastPartial = string.Empty;
+                ReportFinal(tracker, recognizer.Result());
+                continue;
+            }
+
+            var partial = ParsePartial(recognizer.PartialResult());
+            var verified = tracker.Partial(partial, TimeSpan.FromSeconds((double)length / sizeof(short) / SampleRate));
+            if (partial.Length > 0 && partial != lastPartial)
+            {
+                WriteMessage(new { type = "partial", text = partial, confidence = 0f, matches = tracker.Heard });
+            }
+
+            lastPartial = partial;
+            if (verified)
+            {
+                WriteMessage(new { type = "trigger", text = partial, confidence = 0f });
             }
         }
 
-        return new RecognitionResult(
-            text,
-            confidenceValues.Count == 0 ? 0 : confidenceValues.Average());
+        ReportSpotted(tracker, spotter.FinalResult(), trigger);
+        ReportFinal(tracker, recognizer.FinalResult());
+    }
+
+    private static void ReportFinal(TriggerTracker tracker, string json)
+    {
+        var words = ParseWords(json);
+        if (words.Length == 0)
+        {
+            return;
+        }
+
+        var text = string.Join(' ', words.Select(word => word.Text));
+        var match = tracker.Final(words);
+        WriteMessage(new { type = "final", text, confidence = words.Average(word => word.Confidence), matches = match is not null });
+        if (match is { } confidence)
+        {
+            WriteMessage(new { type = "trigger", text, confidence });
+        }
+    }
+
+    private static void ReportSpotted(TriggerTracker tracker, string json, string trigger)
+    {
+        if (tracker.Spotted(ParseWords(json)) is { } confidence)
+        {
+            WriteMessage(new { type = "trigger", text = trigger, confidence });
+        }
+    }
+
+    private static string ParsePartial(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("partial", out var text) ? text.GetString()?.Trim() ?? string.Empty : string.Empty;
+    }
+
+    private static HeardWord[] ParseWords(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("result", out var words))
+        {
+            return [];
+        }
+
+        return words
+            .EnumerateArray()
+            .Select(word => new HeardWord(word.GetProperty("word").GetString() ?? string.Empty, word.GetProperty("conf").GetSingle()))
+            .ToArray();
     }
 
     private static async Task<string> EnsureModelAsync()
@@ -216,6 +233,4 @@ internal static class Program
         Console.Out.WriteLine(JsonSerializer.Serialize(message));
         Console.Out.Flush();
     }
-
-    private sealed record RecognitionResult(string Text, float Confidence);
 }

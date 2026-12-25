@@ -38,6 +38,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
+#if Ver >= EncodeVer(6, 7, 0)
+RedirectionGuard=no
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked

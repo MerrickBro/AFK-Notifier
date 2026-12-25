@@ -12,24 +12,24 @@ Download `AFK-Notifier.Installer.exe` from the [latest release](https://github.c
 2. Make sure the .NET 10 SDK is installed.
 3. Double-click `Install AFK Notifier.vbs`.
 
-This script runs without a console window, publishes AFK Notifier into `%LOCALAPPDATA%\Programs\AFK Notifier`, creates a Windows Start Menu shortcut, installs the website-style font when available, and launches the app.
+This script runs without a console window, publishes AFK Notifier into `%LOCALAPPDATA%\Programs\AFK Notifier`, creates a Windows Start Menu shortcut, installs the bundled `3270` font, and launches the app.
 
 ## Automatic updates
 
-Installed copies check the public GitHub Releases feed on startup. When a newer release exists, AFK Notifier downloads the matching `win-x64` or `win-arm64` package in the background. The update is staged while the app is running and automatically replaces the installed files after AFK Notifier closes, then relaunches the updated version.
+Installed copies check the public GitHub Releases feed on startup. When a newer release exists, AFK Notifier downloads the matching `win-x64` or `win-arm64` package in the background and checks it against the SHA-256 digest GitHub publishes for it. The update is staged while the app is running and automatically replaces the installed files after AFK Notifier closes, then relaunches the updated version.
 
 Every push to `main` is configured to build self-contained Windows packages and create a new GitHub Release with an automatically incremented `1.0.<run>` version. Anonymous update checks require this repository to be public.
 
 ## Visual design
 
-The desktop UI follows the visual language of merrickbro.org: black monitor surfaces, light-blue `#b0e0ff` interface text and borders, green `#b0ffe0` accents, layered dark monitor-frame colors, and the same `3270` font when the installer can retrieve it from the website.
+The desktop UI follows the visual language of merrickbro.org: black monitor surfaces, light-blue `#b0e0ff` interface text and borders, green `#b0ffe0` accents, layered dark monitor-frame colors, and the same `3270` font, bundled in `fonts/`.
 
 ## What it does
 
 - Selects a running Windows application by process.
 - Captures only that process and its child-process audio through WASAPI process loopback.
 - Does not use the microphone.
-- Runs speech recognition locally through the Windows speech recognizer.
+- Runs speech recognition locally with Vosk in a separate worker process.
 - Repeats a configurable idle beep through a selected playback device.
 - Lets you configure idle-beep pitch, idle-beep volume, confirmation pitch, confirmation volume, and beep interval.
 - Stops the alert and plays a two-tone confirmation when the trigger phrase is recognized.
@@ -40,7 +40,8 @@ The desktop UI follows the visual language of merrickbro.org: black monitor surf
 
 - Windows 10 version 2004 / build 19041 or newer.
 - .NET 10 SDK for source installation/building.
-- A Windows speech-recognition language installed for the trigger phrase.
+- An internet connection the first time monitoring starts, to download the English Vosk model (`vosk-model-small-en-us-0.15`) into `%LOCALAPPDATA%\AFK Notifier\Models`.
+- On ARM64, Windows 11: the recognition worker is always built for x64 and needs x64 emulation.
 
 ## Manual development run
 
@@ -48,6 +49,8 @@ The desktop UI follows the visual language of merrickbro.org: black monitor surf
 dotnet restore
 dotnet run --project src/AFKNotifier/AFKNotifier.csproj --configuration Release
 ```
+
+This run, like `AFK Notifier.bat`, does not build the recognition worker, so starting a monitor fails. Use the installer to test recognition.
 
 ## Current defaults
 
@@ -65,7 +68,7 @@ Selected application
 WASAPI process loopback
         |
         v
-Windows speech recognition
+Vosk speech recognition (local)
         |
         +---- AFK not detected ----> idle beep repeats
         |

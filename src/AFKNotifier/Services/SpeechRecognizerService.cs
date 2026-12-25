@@ -10,15 +10,14 @@ public sealed record SpeechObservation(
     string Text,
     float Confidence,
     bool MatchesTrigger,
-    bool TriggerVerified,
-    bool IsFinal,
-    bool IsSpeech);
+    bool IsFinal);
 
 public sealed class SpeechRecognizerService : IDisposable
 {
-    private const float StrongFinalConfidence = 0.55f;
+    private const int SilenceStepMilliseconds = 100;
+    private const int SilenceSteps = 20;
 
-    private static readonly TimeSpan PartialVerificationWindow = TimeSpan.FromMilliseconds(900);
+    private static readonly byte[] Silence = new byte[16000 * sizeof(short) * SilenceStepMilliseconds / 1000];
     private static readonly string ModelPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AFK Notifier",
@@ -27,7 +26,7 @@ public sealed class SpeechRecognizerService : IDisposable
 
     private readonly string _triggerPhrase;
     private readonly Channel<byte[]> _audioQueue = Channel.CreateBounded<byte[]>(
-        new BoundedChannelOptions(12)
+        new BoundedChannelOptions(200)
         {
             SingleReader = true,
             SingleWriter = false,
@@ -41,10 +40,6 @@ public sealed class SpeechRecognizerService : IDisposable
     private Task? _readerTask;
     private Task? _errorReaderTask;
     private TaskCompletionSource<bool>? _ready;
-    private string _lastTriggerText = string.Empty;
-    private string _lastPublishedText = string.Empty;
-    private DateTime _lastTriggerUtc = DateTime.MinValue;
-    private int _triggerEvidence;
     private int _triggerRaised;
     private int _stopping;
     private bool _disposed;
@@ -89,6 +84,7 @@ public sealed class SpeechRecognizerService : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        startInfo.ArgumentList.Add(_triggerPhrase);
 
         var worker = new Process
         {
@@ -156,6 +152,7 @@ public sealed class SpeechRecognizerService : IDisposable
 
             var worker = _worker;
             _worker = null;
+            _ready?.TrySetCanceled();
 
             _audioQueue.Writer.TryComplete();
 
@@ -223,10 +220,6 @@ public sealed class SpeechRecognizerService : IDisposable
             _readerTask = null;
             _errorReaderTask = null;
             _ready = null;
-            _lastTriggerText = string.Empty;
-            _lastPublishedText = string.Empty;
-            _lastTriggerUtc = DateTime.MinValue;
-            _triggerEvidence = 0;
             Interlocked.Exchange(ref _triggerRaised, 0);
         }
         finally
@@ -239,9 +232,31 @@ public sealed class SpeechRecognizerService : IDisposable
     {
         try
         {
-            await foreach (var audio in _audioQueue.Reader.ReadAllAsync(cancellationToken))
+            var output = worker.StandardInput.BaseStream;
+            var reader = _audioQueue.Reader;
+
+            while (true)
             {
-                await worker.StandardInput.BaseStream.WriteAsync(audio.AsMemory(), cancellationToken);
+                while (reader.TryRead(out var audio))
+                {
+                    await output.WriteAsync(audio, cancellationToken);
+                }
+
+                var next = reader.WaitToReadAsync(cancellationToken).AsTask();
+                for (var step = 0; step < SilenceSteps; step++)
+                {
+                    if (await Task.WhenAny(next, Task.Delay(SilenceStepMilliseconds, cancellationToken)) == next)
+                    {
+                        break;
+                    }
+
+                    await output.WriteAsync(Silence, cancellationToken);
+                }
+
+                if (!await next)
+                {
+                    break;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -335,7 +350,7 @@ public sealed class SpeechRecognizerService : IDisposable
                 return;
             }
 
-            if (type is not ("partial" or "final"))
+            if (type is not ("partial" or "final" or "trigger"))
             {
                 return;
             }
@@ -348,66 +363,21 @@ public sealed class SpeechRecognizerService : IDisposable
                     ? parsedConfidence
                     : 0f;
 
-            HandleRecognition(text, confidence, type == "final");
+            if (type == "trigger")
+            {
+                if (Interlocked.Exchange(ref _triggerRaised, 1) == 0)
+                {
+                    TriggerDetected?.Invoke(text, confidence);
+                }
+
+                return;
+            }
+
+            var matches = root.TryGetProperty("matches", out var matchesElement) && matchesElement.GetBoolean();
+            SpeechObserved?.Invoke(new SpeechObservation(text, confidence, matches, type == "final"));
         }
         catch (JsonException)
         {
-        }
-    }
-
-    private void HandleRecognition(string text, float confidence, bool isFinal)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        var matchesTrigger = TriggerDetector.Matches(text, _triggerPhrase);
-        var verified = false;
-
-        if (matchesTrigger)
-        {
-            var now = DateTime.UtcNow;
-            if (text.Equals(_lastTriggerText, StringComparison.OrdinalIgnoreCase) &&
-                now - _lastTriggerUtc <= PartialVerificationWindow)
-            {
-                _triggerEvidence++;
-            }
-            else
-            {
-                _triggerEvidence = 1;
-            }
-
-            _lastTriggerText = text;
-            _lastTriggerUtc = now;
-
-            verified = (isFinal && confidence >= StrongFinalConfidence) || _triggerEvidence >= 2;
-        }
-        else if (DateTime.UtcNow - _lastTriggerUtc > PartialVerificationWindow)
-        {
-            _triggerEvidence = 0;
-            _lastTriggerText = string.Empty;
-        }
-
-        var shouldPublish = isFinal ||
-            matchesTrigger ||
-            !text.Equals(_lastPublishedText, StringComparison.OrdinalIgnoreCase);
-
-        if (shouldPublish)
-        {
-            _lastPublishedText = text;
-            SpeechObserved?.Invoke(new SpeechObservation(
-                text,
-                confidence,
-                matchesTrigger,
-                verified,
-                isFinal,
-                true));
-        }
-
-        if (verified && Interlocked.Exchange(ref _triggerRaised, 1) == 0)
-        {
-            TriggerDetected?.Invoke(text, confidence);
         }
     }
 
