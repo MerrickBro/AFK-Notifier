@@ -30,6 +30,8 @@ public partial class App : Application
             return;
         }
 
+        UpdateService.Instance.SyncInstalledVersion();
+
         var window = new MainWindow();
         MainWindow = window;
         window.Show();

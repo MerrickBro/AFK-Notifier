@@ -4,11 +4,15 @@ AFK Notifier is a Windows desktop utility that monitors audio from a selected ap
 
 ## Install
 
+Download `AFK-Notifier.Installer.exe` from the [latest release](https://github.com/MerrickBro/AFK-Notifier/releases/latest) and run it. Windows on ARM uses `AFK-Notifier.Installer.ARM64.exe`. It needs no admin rights and installs into `%LOCALAPPDATA%\Programs\AFK Notifier`, with a Start Menu shortcut and an entry in Installed apps. Uninstalling keeps your settings unless you say otherwise.
+
+### Build from source
+
 1. Download or clone the repository.
 2. Make sure the .NET 10 SDK is installed.
 3. Double-click `Install AFK Notifier.vbs`.
 
-The installer runs without a console window, publishes AFK Notifier into `%LOCALAPPDATA%\Programs\AFK Notifier`, creates a Windows Start Menu shortcut, installs the website-style font when available, and launches the app.
+This script runs without a console window, publishes AFK Notifier into `%LOCALAPPDATA%\Programs\AFK Notifier`, creates a Windows Start Menu shortcut, installs the website-style font when available, and launches the app.
 
 ## Automatic updates
 
