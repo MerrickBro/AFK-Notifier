@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 
 namespace AFKNotifier.Services;
 
@@ -17,6 +18,7 @@ public sealed record UpdateInfo(Version Version, string TagName, string AssetNam
 public sealed class UpdateService
 {
     private const string LatestReleaseUrl = "https://api.github.com/repos/MerrickBro/AFK-Notifier/releases/latest";
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7C41E52-9D06-4A3B-A1F8-63E2D05C7A94}_is1";
 
     private readonly HttpClient _httpClient;
     private string? _stagedDirectory;
@@ -137,6 +139,28 @@ public sealed class UpdateService
         }
 
         _stagedDirectory = extractPath;
+    }
+
+    public void SyncInstalledVersion()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UninstallKey, true);
+            var location = key?.GetValue("InstallLocation") as string;
+
+            if (key is null ||
+                string.IsNullOrWhiteSpace(location) ||
+                !string.Equals(Path.TrimEndingDirectorySeparator(location), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key.GetValue("DisplayVersion") as string, CurrentVersionDisplay, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            key.SetValue("DisplayVersion", CurrentVersionDisplay);
+        }
+        catch
+        {
+        }
     }
 
     public void TryLaunchPendingUpdate()

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -70,8 +72,65 @@ jobs:
           path: AFK-Notifier-${{ matrix.runtime }}.zip
           if-no-files-found: error
 
-  release:
+  installer:
     needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            file: AFK-Notifier Installer.exe
+          - arch: arm64
+            file: AFK-Notifier Installer ARM64.exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download package
+        uses: actions/download-artifact@v4
+        with:
+          name: release-win-${{ matrix.arch }}
+          path: artifacts
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          Expand-Archive "artifacts/AFK-Notifier-win-${{ matrix.arch }}.zip" pkg
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { throw "Inno Setup did not install." }
+          }
+          & $iscc /Q "/DAppVersion=1.0.${{ github.run_number }}" "/DArch=${{ matrix.arch }}" installer.iss
+          if ($LASTEXITCODE) { throw "The installer did not build." }
+
+      - name: Test install, start, update and uninstall
+        if: matrix.arch == 'x64'
+        shell: powershell
+        timeout-minutes: 8
+        run: ./tests/windows.ps1 -Installer "${{ matrix.file }}" -Version "1.0.${{ github.run_number }}"
+
+      - name: Screenshots to the shots branch
+        if: always() && matrix.arch == 'x64' && github.event_name != 'push'
+        shell: bash
+        run: |
+          [ -d shots ] || exit 0
+          cd shots && git init -q -b shots && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Screenshots for ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-installer-${{ matrix.arch }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [build, installer]
     runs-on: ubuntu-latest
 
     steps:
@@ -88,6 +147,8 @@ jobs:
           $version = "1.0.${{ github.run_number }}"
           $tag = "v$version"
           gh release create $tag `
+            "artifacts/release-installer-x64/AFK-Notifier Installer.exe" `
+            "artifacts/release-installer-arm64/AFK-Notifier Installer ARM64.exe" `
             "artifacts/release-win-x64/AFK-Notifier-win-x64.zip" `
             "artifacts/release-win-arm64/AFK-Notifier-win-arm64.zip" `
             --repo "${{ github.repository }}" `
