@@ -28,6 +28,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Test trigger logic
+        run: dotnet run --project tests/Logic
+
       - name: Publish app
         shell: pwsh
         run: |
@@ -49,16 +52,15 @@ jobs:
           if (-not (Test-Path publish/app/RecognizerWorker/AFKNotifier.RecognizerWorker.exe)) {
             throw "AFKNotifier.RecognizerWorker.exe was not produced correctly."
           }
+          if (-not (Test-Path publish/app/RecognizerWorker/libvosk.dll)) {
+            throw "libvosk.dll is missing from the recognition worker."
+          }
 
       - name: Add website font
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path publish/app/Fonts -Force | Out-Null
-          $fontPath = "publish/app/Fonts/3270-Regular.ttf"
-          Invoke-WebRequest -Uri "https://merrickbro.org/fonts/3720/3270-Regular.ttf" -OutFile $fontPath -UseBasicParsing
-          if (-not (Test-Path $fontPath) -or (Get-Item $fontPath).Length -lt 10000) {
-            throw "3270-Regular.ttf was not downloaded correctly."
-          }
+          Copy-Item fonts/* publish/app/Fonts -Force
 
       - name: Package
         shell: pwsh
@@ -105,6 +107,12 @@ jobs:
           }
           & $iscc /Q "/DAppVersion=1.0.${{ github.run_number }}" "/DArch=${{ matrix.arch }}" installer.iss
           if ($LASTEXITCODE) { throw "The installer did not build." }
+
+      - name: Test recognition with spoken phrases
+        if: matrix.arch == 'x64'
+        shell: powershell
+        timeout-minutes: 8
+        run: ./tests/speech.ps1 -Worker pkg/RecognizerWorker/AFKNotifier.RecognizerWorker.exe
 
       - name: Test install, start, update and uninstall
         if: matrix.arch == 'x64'

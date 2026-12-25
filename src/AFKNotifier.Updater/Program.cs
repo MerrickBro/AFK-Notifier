@@ -88,7 +88,23 @@ internal static class Program
             var relativePath = Path.GetRelativePath(sourceDirectory, file);
             var destination = Path.Combine(targetDirectory, relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination, true);
+            CopyFileWithRetry(file, destination);
+        }
+    }
+
+    private static void CopyFileWithRetry(string source, string destination)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Copy(source, destination, true);
+                return;
+            }
+            catch (Exception exception) when (attempt < 40 && exception is (IOException or UnauthorizedAccessException))
+            {
+                Thread.Sleep(250);
+            }
         }
     }
 }

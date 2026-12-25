@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AFK Notifier"
         Width="620"
-        Height="740"
+        Height="720"
         ResizeMode="NoResize"
         WindowStyle="None"
         WindowStartupLocation="CenterScreen"
@@ -310,8 +310,8 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0" Margin="0,0,0,8">
@@ -431,7 +431,7 @@
                         </StackPanel>
 
                         <Border Grid.Row="9" Style="{StaticResource SectionBorderStyle}" Padding="9,7">
-                            <TextBlock x:Name="StatusTextBlock" Text="READY" FontSize="15" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="StatusTextBlock" Text="READY" FontSize="15" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                         </Border>
                     </Grid>
                 </Border>

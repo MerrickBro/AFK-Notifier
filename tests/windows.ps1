@@ -53,7 +53,7 @@ New-Item -ItemType Directory -Force $app | Out-Null
 Set-Content (Join-Path $app 'leftover.dll') 'old'
 Install
 Check (-not (Test-Path (Join-Path $app 'leftover.dll'))) 'old files are gone'
-foreach ($f in 'AFKNotifier.exe', 'AFKNotifier.Updater.exe', 'RecognizerWorker\AFKNotifier.RecognizerWorker.exe', 'Fonts\3270-Regular.ttf') {
+foreach ($f in 'AFKNotifier.exe', 'AFKNotifier.Updater.exe', 'RecognizerWorker\AFKNotifier.RecognizerWorker.exe', 'RecognizerWorker\libvosk.dll', 'Fonts\3270-Regular.ttf') {
     Check (Test-Path (Join-Path $app $f)) "$f is installed"
 }
 Check ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $exe) 'Start Menu shortcut opens the app'

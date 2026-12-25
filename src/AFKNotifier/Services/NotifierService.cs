@@ -11,11 +11,31 @@ public sealed class NotifierService
         TimeSpan interval,
         double frequency,
         double volume,
+        Action<Exception?> outputChanged,
         CancellationToken cancellationToken)
     {
+        var failing = false;
+
         while (!cancellationToken.IsCancellationRequested)
         {
-            await PlayToneAsync(deviceId, frequency, volume, TimeSpan.FromMilliseconds(150), cancellationToken);
+            try
+            {
+                await PlayToneAsync(deviceId, frequency, volume, TimeSpan.FromMilliseconds(150), cancellationToken);
+                if (failing)
+                {
+                    failing = false;
+                    outputChanged(null);
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (!failing)
+                {
+                    failing = true;
+                    outputChanged(exception);
+                }
+            }
+
             await Task.Delay(interval, cancellationToken);
         }
     }

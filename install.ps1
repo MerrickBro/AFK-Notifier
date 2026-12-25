@@ -15,7 +15,7 @@ $updaterPublishDir = Join-Path $env:TEMP ('AFKNotifierUpdater_' + [guid]::NewGui
 $workerPublishDir = Join-Path $env:TEMP ('AFKNotifierRecognizer_' + [guid]::NewGuid().ToString('N'))
 $startMenuDir = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
 $shortcutPath = Join-Path $startMenuDir 'AFK Notifier.lnk'
-$fontUrl = 'https://merrickbro.org/fonts/3720/3270-Regular.ttf'
+$fontSourceDir = Join-Path $repoRoot 'fonts'
 
 function ShowMessage($text, $title, $icon) {
     [System.Windows.MessageBox]::Show($text, $title, 'OK', $icon) | Out-Null
@@ -72,16 +72,12 @@ try {
     }
 
     $fontDir = Join-Path $publishDir 'Fonts'
-    $fontPath = Join-Path $fontDir '3270-Regular.ttf'
     New-Item -ItemType Directory -Path $fontDir -Force | Out-Null
-    Invoke-WebRequest -Uri $fontUrl -OutFile $fontPath -UseBasicParsing
-
-    if (-not (Test-Path $fontPath) -or (Get-Item $fontPath).Length -lt 10000) {
-        throw 'The About Me 3270 font could not be downloaded correctly.'
-    }
+    Copy-Item (Join-Path $fontSourceDir '*') $fontDir -Force
 
     Get-Process AFKNotifier -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process 'AFKNotifier.RecognizerWorker' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Wait-Process -Name AFKNotifier, 'AFKNotifier.RecognizerWorker' -Timeout 15 -ErrorAction SilentlyContinue
 
     if (Test-Path $installDir) {
         Remove-Item $installDir -Recurse -Force

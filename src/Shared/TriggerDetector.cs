@@ -1,16 +1,18 @@
 using System.Text;
 
-namespace AFKNotifier.Services;
+namespace AFKNotifier.Speech;
 
 public static class TriggerDetector
 {
     private static readonly Dictionary<string, string> SpokenLetterNames = new(StringComparer.Ordinal)
     {
         ["AY"] = "A",
+        ["BE"] = "B",
         ["BEE"] = "B",
         ["SEE"] = "C",
         ["SEA"] = "C",
         ["DEE"] = "D",
+        ["EF"] = "F",
         ["EFF"] = "F",
         ["GEE"] = "G",
         ["AITCH"] = "H",
@@ -37,23 +39,41 @@ public static class TriggerDetector
 
     public static bool Matches(string recognizedText, string triggerPhrase)
     {
-        var recognizedTokens = Tokenize(recognizedText);
+        return Find(recognizedText.Split(' ', StringSplitOptions.RemoveEmptyEntries), triggerPhrase) is not null;
+    }
+
+    public static (int Start, int Count)? Find(IReadOnlyList<string> words, string triggerPhrase)
+    {
+        var recognizedTokens = new List<string>();
+        var owners = new List<int>();
+        for (var word = 0; word < words.Count; word++)
+        {
+            foreach (var token in Tokenize(words[word]))
+            {
+                recognizedTokens.Add(token);
+                owners.Add(word);
+            }
+        }
+
         var triggerTokens = Tokenize(triggerPhrase);
 
         if (recognizedTokens.Count == 0 || triggerTokens.Count == 0)
         {
-            return false;
+            return null;
         }
 
-        if (ContainsSequence(recognizedTokens, triggerTokens))
+        (int, int) Span(int first, int last) => (owners[first], owners[last] - owners[first] + 1);
+
+        var sequence = FindSequence(recognizedTokens, triggerTokens);
+        if (sequence >= 0)
         {
-            return true;
+            return Span(sequence, sequence + triggerTokens.Count - 1);
         }
 
         var triggerAcronym = GetAcronym(triggerTokens);
         if (triggerAcronym is null)
         {
-            return false;
+            return null;
         }
 
         for (var start = 0; start < recognizedTokens.Count; start++)
@@ -73,7 +93,7 @@ public static class TriggerDetector
                 if (compact.Length == triggerAcronym.Length &&
                     compact.ToString().Equals(triggerAcronym, StringComparison.Ordinal))
                 {
-                    return true;
+                    return Span(start, index);
                 }
 
                 if (!triggerAcronym.StartsWith(compact.ToString(), StringComparison.Ordinal))
@@ -83,8 +103,10 @@ public static class TriggerDetector
             }
         }
 
-        return false;
+        return null;
     }
+
+    public static string? GetAcronym(string triggerPhrase) => GetAcronym(Tokenize(triggerPhrase));
 
     private static string? GetAcronym(IReadOnlyList<string> triggerTokens)
     {
@@ -121,11 +143,11 @@ public static class TriggerDetector
         return null;
     }
 
-    private static bool ContainsSequence(IReadOnlyList<string> source, IReadOnlyList<string> target)
+    private static int FindSequence(IReadOnlyList<string> source, IReadOnlyList<string> target)
     {
         if (target.Count > source.Count)
         {
-            return false;
+            return -1;
         }
 
         for (var start = 0; start + target.Count <= source.Count; start++)
@@ -142,11 +164,11 @@ public static class TriggerDetector
 
             if (matches)
             {
-                return true;
+                return start;
             }
         }
 
-        return false;
+        return -1;
     }
 
     private static List<string> Tokenize(string value)
