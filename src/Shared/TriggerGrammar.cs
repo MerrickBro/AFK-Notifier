@@ -1,9 +1,12 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace AFKNotifier.Speech;
 
 public static class TriggerGrammar
 {
+    private static readonly JsonSerializerOptions PlainText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     private static readonly string[] Lookalikes =
         ["yes", "no", "hey", "here", "okay", "what", "the", "and", "a", "i", "so", "right", "back", "go"];
 
@@ -35,6 +38,6 @@ public static class TriggerGrammar
     public static string Build(string phrase)
     {
         var used = phrase.Split(' ');
-        return JsonSerializer.Serialize(new[] { phrase }.Concat(Lookalikes.Except(used)).Append("[unk]"));
+        return JsonSerializer.Serialize(new[] { phrase }.Concat(Lookalikes.Except(used)).Append("[unk]"), PlainText);
     }
 }

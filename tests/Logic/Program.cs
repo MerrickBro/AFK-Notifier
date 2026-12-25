@@ -34,5 +34,6 @@ Check(TriggerGrammar.Resolve("AFK", Known).Phrase == "a f k", "AFK is listened f
 Check(TriggerGrammar.Resolve("Yeah", Known).Phrase == "yeah", "a known word stays a word");
 Check(TriggerGrammar.Resolve("I\u2019m here!", Known).Phrase == "i'm here", "typed punctuation is cleaned");
 Check(TriggerGrammar.Resolve("merrickbro", Known).UnknownWord == "merrickbro", "an unknown word is named");
+Check(TriggerGrammar.Build("i'm here").StartsWith("[\"i'm here\","), "an apostrophe reaches the recognizer as typed");
 
 return failed == 0 ? 0 : 1;

@@ -1,6 +1,7 @@
 param([string]$Worker)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
+[Console]::InputEncoding = New-Object Text.UTF8Encoding $false
 $exe = (Resolve-Path $Worker).Path
 
 # --== PHRASES ==--
